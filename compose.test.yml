@@ -1,0 +1,32 @@
+services:
+    postgres:
+        image: postgres:16
+        container_name: grocery-postgres
+        environment:
+            POSTGRES_DB: ${POSTGRES_DB:-grocery}
+            POSTGRES_USER: ${POSTGRES_USER:-grocery}
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+        volumes:
+        - pgdata:/var/lib/postgresql/data
+        - ../database/init:/docker-entrypoint-initdb.d:ro
+        ports:
+        - "5432:5432"
+
+    backend:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        container_name: grocery-backend
+        environment:
+            POSTGRES_HOST: postgres
+            POSTGRES_PORT: 5432
+            POSTGRES_DB: ${POSTGRES_DB:-grocery}
+            POSTGRES_USER: ${POSTGRES_USER:-grocery}
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+        ports:
+        - "8080:8080"
+        depends_on:
+        - postgres
+
+volumes:
+  pgdata:
