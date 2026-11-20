@@ -15,8 +15,12 @@ jobs:
         steps:
             - name: Checkout
               uses: actions/checkout@v7
+
+            - name: Checkout database schema and migrations
+              uses: actions/checkout@v4
               with:
-                submodules: recursive
+                repository: SDEgrocerylistmanager/database
+                path: database
 
             - name: Set up Docker Buildx
               uses: docker/setup-buildx-action@v4

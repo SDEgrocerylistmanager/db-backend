@@ -61,18 +61,19 @@ user. Updating an item's name or category also records the changed product for s
 
 ## Database migration
 
-The backend applies pending SQL files in `migrations/` at startup. Migration
-`001_attach_items_to_lists.sql` links list items to their lists, enforces matching list ownership,
-allows Authentik profiles to have no local password, and records deleted Authentik subjects. Existing
-items are assigned to the user's first list; a `Default` list is created if the user has items but no
-lists.
+The backend applies pending SQL files from `../database/migrations/` at startup. Set
+`DATABASE_MIGRATIONS_DIR` to override this path when the repositories are not checked out side by
+side. Migration `001_attach_items_to_lists.sql` links list items to their lists, enforces matching
+list ownership, allows Authentik profiles to have no local password, and records deleted Authentik
+subjects. Existing items are assigned to the user's first list; a `Default` list is created if the
+user has items but no lists.
 
 ## Tests
 
 The integration suite uses a disposable PostgreSQL database. Set `TEST_DATABASE_URL` to a database
 whose name ends in `_test`, then run `npm test`. The suite drops and recreates that database's `public`
-schema before applying the initial schema and backend migrations. GitHub Actions runs it on pushes
-and pull requests.
+schema before applying the initial schema and database migrations. GitHub Actions checks out the
+database repository into the backend workspace so CI and the container image use the same migrations.
 
 ## Structure
 

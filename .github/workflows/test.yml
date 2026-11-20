@@ -31,6 +31,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Check out database schema and migrations
+        uses: actions/checkout@v4
+        with:
+          repository: SDEgrocerylistmanager/database
+          path: database
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:

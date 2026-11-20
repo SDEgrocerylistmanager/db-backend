@@ -2,7 +2,26 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pool } = require('./database');
 
-const migrationsDirectory = path.join(__dirname, '../../migrations');
+const migrationsDirectoryCandidates = [
+    process.env.DATABASE_MIGRATIONS_DIR,
+    path.resolve(__dirname, '../../database/migrations'),
+    path.resolve(__dirname, '../../../database/migrations'),
+].filter(Boolean);
+
+async function getMigrationsDirectory() {
+    for (const directory of migrationsDirectoryCandidates) {
+        try {
+            await fs.access(directory);
+            return directory;
+        } catch {
+            // Try the next supported checkout layout.
+        }
+    }
+
+    throw new Error(
+        'Database migrations were not found. Set DATABASE_MIGRATIONS_DIR or check out the database repository in the workspace.',
+    );
+}
 
 async function runMigrations() {
     const client = await pool.connect();
@@ -16,6 +35,7 @@ async function runMigrations() {
         await client.query('BEGIN');
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('grocery-db-backend-migrations', 0))");
 
+        const migrationsDirectory = await getMigrationsDirectory();
         const files = (await fs.readdir(migrationsDirectory))
             .filter((file) => file.endsWith('.sql'))
             .sort();
