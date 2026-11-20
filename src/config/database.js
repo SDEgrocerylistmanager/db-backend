@@ -10,11 +10,11 @@ types.setTypeParser(20, (value) => {
 const connectionConfig = process.env.DATABASE_URL
     ? { connectionString: process.env.DATABASE_URL }
     : {
-        host: process.env.PGHOST || 'localhost',
-        port: Number(process.env.PGPORT || 5432),
-        database: process.env.PGDATABASE || 'grocery',
-        user: process.env.PGUSER || 'grocery',
-        password: process.env.PGPASSWORD,
+        host: process.env.PGHOST || process.env.POSTGRES_HOST || 'localhost',
+        port: Number(process.env.PGPORT || process.env.POSTGRES_PORT || 5432),
+        database: process.env.PGDATABASE || process.env.POSTGRES_DB || 'grocery',
+        user: process.env.PGUSER || process.env.POSTGRES_USER || 'grocery',
+        password: process.env.PGPASSWORD || process.env.POSTGRES_PASSWORD,
     };
 const sslConfig = process.env.PGSSL === undefined
     ? {}

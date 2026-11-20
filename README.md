@@ -1,28 +1,30 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md)
+[![Tests](https://github.com/SDEgrocerylistmanager/db-backend/actions/workflows/test.yml/badge.svg)](https://github.com/SDEgrocerylistmanager/db-backend/actions/workflows/test.yml)
 
 # Grocery List Manager Database Backend
 
-Express REST API for the PostgreSQL grocery list database. The API exposes CRUD operations for
-categories, users, lists, list items, products, and product history.
+Express REST API for the PostgreSQL grocery list database. It manages local and Authentik
+authentication, shared categories/products, per-user lists and items, and private product suggestions.
 
 ## Run
 
-Copy `.env.example` to `.env` and set the database connection and JWT verification settings. Then
-install dependencies and start the server:
+Copy `.env.example` to `.env`, set the PostgreSQL connection, replace `LOCAL_JWT_SECRET` with a
+random value of at least 32 bytes, and configure the Authentik issuer/JWKS URL if SSO is enabled.
+Install dependencies and start the server:
 
 ```sh
 npm install
 npm start
 ```
 
-The backend uses `DATABASE_URL`, or the standard `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and
-`PGPASSWORD` variables. `PGSSL=true` enables TLS for PostgreSQL connections. The default database
-name and user are `grocery`.
+The backend uses `DATABASE_URL`, or `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`
+(the equivalent `POSTGRES_*` variables are also supported). `PGSSL=true` enables TLS for PostgreSQL
+connections. The default database name and user are `grocery`.
 
-JWTs are verified against the configured issuer and JWKS endpoint using RS256. The defaults match
-the Authentik issuer used by the project's Docker deployment. Set `JWT_ISSUER`, `JWT_JWKS_URL`, and
-`JWT_AUDIENCE` to match the token source in your environment. The API requires a bearer token on all
-`/api/v1` routes.
+Local registration and login use Argon2id password hashes and API-issued HS256 JWTs. Existing
+Authentik RS256 JWTs are also accepted. The defaults for Authentik match the project's Docker
+deployment; inside Docker, use `authentik-server` for the issuer and JWKS host. Local JWTs require
+`LOCAL_JWT_SECRET`. All `/api/v1` routes except registration and login require a bearer token.
 
 ## API
 
@@ -31,23 +33,46 @@ the Authentik issuer used by the project's Docker deployment. Set `JWT_ISSUER`, 
 - Health check: `http://localhost:8080/health`
 - API prefix: `/api/v1`
 
-Each resource supports `GET /resource` and `POST /resource`, plus `GET`, `PUT`, `PATCH`, and
-`DELETE` on its item path. Collection reads accept `limit` (1–100, default 100) and `offset`
-(default 0). `PUT` replaces every writable field; `PATCH` changes only fields in the request body.
+Registration and login are available at `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
+The authenticated account routes are `GET/PATCH/DELETE /api/v1/auth/me` and
+`PATCH /api/v1/auth/me/password`. Authentik users are provisioned on first valid request using the
+token `sub`; their local profile has no password hash. Deleting an Authentik profile disables its
+access to this API but does not delete the upstream Authentik identity.
+
+Categories and products support `GET /resource` and `POST /resource`, plus `GET`, `PUT`, `PATCH`,
+and `DELETE` on their item path. Collection reads accept `limit` (1–100, default 100) and `offset`
+(default 0). `PUT` replaces writable fields; `PATCH` changes only supplied fields.
 
 | Resource | Item key |
 | --- | --- |
 | `/categories` | `name` |
-| `/users` | `id` |
-| `/lists` | `id` |
-| `/list-items` | `id` |
+| `/lists` | Authenticated user's lists |
+| `/lists/{listId}/items` | Authenticated user's items in that list |
 | `/products` | `id` |
-| `/product-history` | `productId` and `userId` |
+| `/product-history` | Authenticated user's product suggestions |
 
 Responses use a JSON `data` field. Creates return `201` and a `Location` header; deletes return
-`204`. Invalid input and database constraints return `400`, missing records return `404`, and
-unique-key conflicts return `409`. The `password_hash` field is accepted on user writes, must
-already contain a hash, and is omitted from all responses.
+`204`. Invalid input and database constraints return `400`, missing or non-owned records return
+`404`, and unique-key conflicts return `409`. Local passwords are hashed with Argon2id and are never
+returned. Authentik profiles have no local password hash.
+When an item is added to a list, the API creates or reuses its product and upserts a history row for
+the authenticated user in the same database transaction. Suggestions are only returned to that
+user. Updating an item's name or category also records the changed product for suggestions.
+
+## Database migration
+
+The backend applies pending SQL files in `migrations/` at startup. Migration
+`001_attach_items_to_lists.sql` links list items to their lists, enforces matching list ownership,
+allows Authentik profiles to have no local password, and records deleted Authentik subjects. Existing
+items are assigned to the user's first list; a `Default` list is created if the user has items but no
+lists.
+
+## Tests
+
+The integration suite uses a disposable PostgreSQL database. Set `TEST_DATABASE_URL` to a database
+whose name ends in `_test`, then run `npm test`. The suite drops and recreates that database's `public`
+schema before applying the initial schema and backend migrations. GitHub Actions runs it on pushes
+and pull requests.
 
 ## Structure
 
@@ -58,8 +83,6 @@ already contain a hash, and is omitted from all responses.
 - `src/middleware`: JWT validation and error handling
 - `src/docs`: generated OpenAPI 3.1 specification
 
-The API currently validates that a token is valid but does not apply per-user row ownership rules.
-All valid tokens can access the CRUD routes for all resources.
 
 ## Authors
 - Palmieri Filippo @FilizZPalm

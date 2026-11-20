@@ -11,6 +11,10 @@ function errorHandler(error, req, res, next) {
         return res.status(error.status).json({ error: error.message });
     }
 
+    if (error.code === 'ERR_AUTH_CONFIGURATION') {
+        return res.status(503).json({ error: 'Local authentication is not configured.' });
+    }
+
     if (error.code === '23505') {
         return res.status(409).json({ error: 'A record with the same unique key already exists.' });
     }

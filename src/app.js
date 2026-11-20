@@ -5,6 +5,8 @@ const swaggerUi = require('swagger-ui-express');
 const { createOpenApiSpec } = require('./docs/openapi');
 const { errorHandler } = require('./middleware/errorHandler');
 const { authenticate } = require('./middleware/authenticate');
+const { resolveUser } = require('./middleware/resolveUser');
+const authRouter = require('./routes/auth');
 const apiRouter = require('./routes/api');
 
 const app = express();
@@ -32,7 +34,8 @@ app.use(express.json());
 app.get('/health', (req, res) => res.json({ status: 'ok' }));
 app.get('/api/openapi.json', (req, res) => res.json(openApiSpec));
 app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
-app.use('/api/v1', authenticate, apiRouter);
+app.use('/api/v1/auth', authRouter);
+app.use('/api/v1', authenticate, resolveUser, apiRouter);
 
 app.use((req, res) => res.status(404).json({ error: 'Route not found.' }));
 app.use(errorHandler);
