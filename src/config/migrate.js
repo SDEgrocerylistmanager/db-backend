@@ -6,6 +6,7 @@ const migrationsDirectoryCandidates = [
     process.env.DATABASE_MIGRATIONS_DIR,
     path.resolve(__dirname, '../../database/migrations'),
     path.resolve(__dirname, '../../../database/migrations'),
+    path.resolve(__dirname, '../../migrations'),
 ].filter(Boolean);
 
 async function getMigrationsDirectory() {
