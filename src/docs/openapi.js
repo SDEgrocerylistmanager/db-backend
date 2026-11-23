@@ -260,6 +260,12 @@ function createOpenApiSpec({ serverUrl }) {
         properties: {
             username: { type: 'string', minLength: 3, maxLength: 64 },
             email: { type: ['string', 'null'], format: 'email' },
+            telegram_chat_id: {
+                type: ['string', 'null'],
+                pattern: '^-?\\d{1,20}$',
+                description: 'Chat id the Telegram bot sends on /start; null unlinks Telegram.',
+                example: '123456789',
+            },
         },
     };
     schemas.PasswordUpdate = {
