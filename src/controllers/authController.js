@@ -54,6 +54,18 @@ function normalizeEmail(value) {
     return email;
 }
 
+// Telegram chat ids are integers (negative for groups); stored as text. null unlinks Telegram.
+function normalizeTelegramChatId(value) {
+    if (value === null) {
+        return null;
+    }
+    const chatId = Number.isSafeInteger(value) ? String(value) : value;
+    if (typeof chatId !== 'string' || !/^-?\d{1,20}$/.test(chatId.trim())) {
+        throw new AuthError(400, 'telegram_chat_id must be a string of digits or null.');
+    }
+    return chatId.trim();
+}
+
 function publicUser(user) {
     return {
         id: user.id,
@@ -131,7 +143,7 @@ function createAuthController() {
         async updateMe(req, res) {
             requireObject(req.body);
             const fields = {};
-            const allowed = ['username', 'email'];
+            const allowed = ['username', 'email', 'telegram_chat_id'];
             const unknown = Object.keys(req.body).filter((key) => !allowed.includes(key));
             if (unknown.length > 0) {
                 throw new AuthError(400, `Unknown field(s): ${unknown.join(', ')}.`);
@@ -141,6 +153,9 @@ function createAuthController() {
             }
             if (Object.hasOwn(req.body, 'email')) {
                 fields.email = normalizeEmail(req.body.email);
+            }
+            if (Object.hasOwn(req.body, 'telegram_chat_id')) {
+                fields.telegram_chat_id = normalizeTelegramChatId(req.body.telegram_chat_id);
             }
             if (Object.keys(fields).length === 0) {
                 throw new AuthError(400, 'At least one profile field is required.');

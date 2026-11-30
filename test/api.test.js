@@ -261,3 +261,73 @@ test('registration, authentication providers, ownership, item history, and accou
     assert.equal(deletionState.rows[0].alice_history, 0);
     assert.equal(deletionState.rows[0].blocked_external, 1);
 });
+
+test('telegram chat id in the profile and department categories', async () => {
+    const departments = ['Produce', 'Meat & Fish', 'Dairy', 'Bakery', 'Pantry', 'Beverages', 'Household', 'Other'];
+    const seeded = await pool.query('SELECT name FROM categories WHERE name = ANY($1)', [departments]);
+    assert.equal(seeded.rowCount, departments.length);
+
+    const carol = await baseUrl.post('/api/v1/auth/register').send({
+        username: 'carol',
+        password: 'carol-password-123',
+    }).expect(201);
+    const carolToken = carol.body.token;
+    assert.equal(carol.body.data.telegram_chat_id, null);
+
+    const linked = await baseUrl.patch('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ telegram_chat_id: ' 123456789 ' })
+        .expect(200);
+    assert.equal(linked.body.data.telegram_chat_id, '123456789');
+    const profile = await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${carolToken}`).expect(200);
+    assert.equal(profile.body.data.telegram_chat_id, '123456789');
+
+    for (const invalid of ['abc', '12a', '', 1.5, true, '1'.repeat(21)]) {
+        await baseUrl.patch('/api/v1/auth/me')
+            .set('Authorization', `Bearer ${carolToken}`)
+            .send({ telegram_chat_id: invalid })
+            .expect(400);
+    }
+    const group = await baseUrl.patch('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ telegram_chat_id: -100123 })
+        .expect(200);
+    assert.equal(group.body.data.telegram_chat_id, '-100123');
+
+    const unlinked = await baseUrl.patch('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ telegram_chat_id: null })
+        .expect(200);
+    assert.equal(unlinked.body.data.telegram_chat_id, null);
+
+    // Authentik users have no local password: linking Telegram must work for them too
+    const jose = await import('jose');
+    const authentikToken = await new jose.SignJWT({ preferred_username: 'telegram-user' })
+        .setProtectedHeader({ alg: 'RS256', kid: 'integration-test-key' })
+        .setIssuer(process.env.AUTHENTIK_ISSUER)
+        .setAudience(process.env.AUTHENTIK_AUDIENCE)
+        .setSubject('authentik-telegram-subject')
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(authentikPrivateKey);
+    const external = await baseUrl.patch('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${authentikToken}`)
+        .send({ telegram_chat_id: '987654321' })
+        .expect(200);
+    assert.equal(external.body.data.telegram_chat_id, '987654321');
+
+    // A department returned by the categorizer can be saved on an item
+    const list = await baseUrl.post('/api/v1/lists')
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ list_name: 'Departments' })
+        .expect(201);
+    const item = await baseUrl.post(`/api/v1/lists/${list.body.data.id}/items`)
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ item_name: 'milk' })
+        .expect(201);
+    const categorized = await baseUrl.patch(`/api/v1/lists/${list.body.data.id}/items/${item.body.data.id}`)
+        .set('Authorization', `Bearer ${carolToken}`)
+        .send({ category: 'Meat & Fish' })
+        .expect(200);
+    assert.equal(categorized.body.data.category, 'Meat & Fish');
+});
