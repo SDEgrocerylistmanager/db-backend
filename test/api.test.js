@@ -89,6 +89,8 @@ test('registration, authentication providers, ownership, item history, and accou
     assert.ok(openApi.body.paths['/api/v1/auth/register']);
     assert.ok(openApi.body.paths['/api/v1/lists/{listId}/items/{itemId}']);
     assert.equal(openApi.body.paths['/api/v1/users'], undefined);
+    assert.equal(openApi.body.paths['/api/v1/categories'], undefined);
+    assert.equal(openApi.body.paths['/api/v1/products'], undefined);
     await baseUrl.get('/api/v1/lists').expect(401);
 
     const legacyItems = await pool.query(
@@ -126,6 +128,14 @@ test('registration, authentication providers, ownership, item history, and accou
     const bobToken = bobLogin.body.token;
     await baseUrl.post('/api/v1/auth/login').send({ identifier: 'bob', password: 'wrong-password' }).expect(401);
     await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${aliceToken}`).expect(200);
+
+    // Shared category/product tables remain available to item/history internals,
+    // but no authenticated user may access them through the public API.
+    await baseUrl.get('/api/v1/categories').set('Authorization', `Bearer ${aliceToken}`).expect(404);
+    await baseUrl.delete('/api/v1/categories/Dairy').set('Authorization', `Bearer ${aliceToken}`).expect(404);
+    await baseUrl.post('/api/v1/products').set('Authorization', `Bearer ${aliceToken}`)
+        .send({ name: 'Unsafe product' }).expect(404);
+    assert.equal((await pool.query("SELECT count(*)::int AS count FROM categories WHERE name = 'Dairy'")).rows[0].count, 1);
 
     const aliceList = await baseUrl.post('/api/v1/lists')
         .set('Authorization', `Bearer ${aliceToken}`)

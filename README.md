@@ -4,7 +4,8 @@
 # Grocery List Manager Database Backend
 
 Express REST API for the PostgreSQL grocery list database. It manages local and Authentik
-authentication, shared categories/products, per-user lists and items, and private product suggestions.
+authentication, per-user lists and items, and private product suggestions backed by shared category and
+product tables.
 
 ## Run
 
@@ -39,16 +40,13 @@ The authenticated account routes are `GET/PATCH/DELETE /api/v1/auth/me` and
 token `sub`; their local profile has no password hash. Deleting an Authentik profile disables its
 access to this API but does not delete the upstream Authentik identity.
 
-Categories and products support `GET /resource` and `POST /resource`, plus `GET`, `PUT`, `PATCH`,
-and `DELETE` on their item path. Collection reads accept `limit` (1–100, default 100) and `offset`
-(default 0). `PUT` replaces writable fields; `PATCH` changes only supplied fields.
+Categories and products are internal database tables; they have no public API endpoints. Items and
+product history use these tables internally.
 
 | Resource | Item key |
 | --- | --- |
-| `/categories` | `name` |
 | `/lists` | Authenticated user's lists |
 | `/lists/{listId}/items` | Authenticated user's items in that list |
-| `/products` | `id` |
 | `/product-history` | Authenticated user's product suggestions |
 
 Responses use a JSON `data` field. Creates return `201` and a `Location` header; deletes return
@@ -78,9 +76,9 @@ database repository into the backend workspace so CI and the container image use
 ## Structure
 
 - `src/config`: database pool and table/column definitions
-- `src/repositories`: parameterized PostgreSQL CRUD queries
+- `src/repositories`: parameterized PostgreSQL queries
 - `src/controllers`: shared validation and HTTP response behavior
-- `src/routes`: resource route registration
+- `src/routes`: authenticated API route registration
 - `src/middleware`: JWT validation and error handling
 - `src/docs`: generated OpenAPI 3.1 specification
 
