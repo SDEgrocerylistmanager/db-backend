@@ -73,17 +73,61 @@ async function getForOwner(listId, itemId, ownerId) {
 
 async function createForOwner(listId, ownerId, values) {
     return inTransaction(async (client) => {
+        const listExists = await client.query(
+            'SELECT id FROM lists WHERE id = $1 AND owner_id = $2',
+            [listId, ownerId],
+        );
+        if (!listExists.rows[0]) {
+            return null;
+        }
+
+        // Serialize duplicate-name merges so concurrent POSTs sum instead of duplicating.
+        await client.query(
+            'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+            [JSON.stringify([listId, values.item_name.toLowerCase()])],
+        );
+
+        // If one or more items with the same name (case-insensitive) already
+        // exist in the list, merge all quantities into the oldest existing row.
+        const existing = await client.query(
+            `SELECT id, quantity
+             FROM list_items
+             WHERE list_id = $1 AND user_id = $2
+               AND lower(item_name) = lower($3)
+             ORDER BY id
+             FOR UPDATE`,
+            [listId, ownerId, values.item_name],
+        );
+        if (existing.rows[0]) {
+            const keepId = existing.rows[0].id;
+            const mergedQuantity = existing.rows.reduce(
+                (total, row) => total + Number(row.quantity),
+                values.quantity,
+            );
+            const merged = await client.query(
+                `UPDATE list_items
+                 SET quantity = $4, last_added_at = now()
+                 WHERE id = $1 AND list_id = $2 AND user_id = $3
+                 RETURNING id, list_id, item_name, category, quantity, last_added_at`,
+                [keepId, listId, ownerId, mergedQuantity],
+            );
+            await client.query(
+                `DELETE FROM list_items
+                 WHERE list_id = $1 AND user_id = $2
+                   AND lower(item_name) = lower($3)
+                   AND id <> $4`,
+                [listId, ownerId, values.item_name, keepId],
+            );
+            await client.query('UPDATE lists SET last_ts = now() WHERE id = $1 AND owner_id = $2', [listId, ownerId]);
+            return merged.rows[0];
+        }
+
         const inserted = await client.query(
             `INSERT INTO list_items (list_id, user_id, item_name, category, quantity)
-             SELECT id, owner_id, $3, $4, $5
-             FROM lists
-             WHERE id = $1 AND owner_id = $2
+             VALUES ($1, $2, $3, $4, $5)
              RETURNING id, list_id, item_name, category, quantity, last_added_at`,
             [listId, ownerId, values.item_name, values.category, values.quantity],
         );
-        if (!inserted.rows[0]) {
-            return null;
-        }
 
         await recordProductHistory(client, ownerId, values.item_name, values.category);
         await client.query('UPDATE lists SET last_ts = now() WHERE id = $1 AND owner_id = $2', [listId, ownerId]);

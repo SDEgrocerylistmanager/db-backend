@@ -156,10 +156,19 @@ test('registration, authentication providers, ownership, item history, and accou
         .expect(200);
     assert.deepEqual(bobHistory.body.data, []);
 
-    await baseUrl.post(`/api/v1/lists/${aliceListId}/items`)
+    const duplicateMilk = await baseUrl.post(`/api/v1/lists/${aliceListId}/items`)
         .set('Authorization', `Bearer ${aliceToken}`)
-        .send({ item_name: 'Milk' })
+        .send({ item_name: 'milk' })
         .expect(201);
+    assert.equal(duplicateMilk.body.data.id, milkId);
+    assert.equal(duplicateMilk.body.data.quantity, 3);
+
+    const milkRows = await pool.query(
+        'SELECT id FROM list_items WHERE list_id = $1 AND lower(item_name) = lower($2)',
+        [aliceListId, 'Milk'],
+    );
+    assert.equal(milkRows.rows.length, 1);
+
     const milkProduct = await pool.query('SELECT id FROM products WHERE name = $1 AND category IS NULL', ['Milk']);
     const milkHistory = await pool.query('SELECT count(*)::int AS count FROM product_history WHERE product_id = $1 AND user_id = $2', [milkProduct.rows[0].id, alice.id]);
     assert.equal(milkHistory.rows[0].count, 1);
