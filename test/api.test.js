@@ -206,7 +206,8 @@ test('registration, authentication providers, ownership, item history, and accou
     const changedItem = await baseUrl.get(`/api/v1/lists/${aliceListId}/items/${milkId}`)
         .set('Authorization', `Bearer ${aliceToken}`)
         .expect(200);
-    assert.equal(changedItem.body.data.quantity, 2);
+    // The duplicate Milk POST added the default quantity of 1 to the original 2.
+    assert.equal(changedItem.body.data.quantity, 3);
     const updatedHistory = await baseUrl.get('/api/v1/product-history')
         .set('Authorization', `Bearer ${aliceToken}`)
         .expect(200);
