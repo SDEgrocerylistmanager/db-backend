@@ -36,7 +36,8 @@ deployment; inside Docker, use `authentik-server` for the issuer and JWKS host. 
 
 Registration and login are available at `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
 The authenticated account routes are `GET/PATCH/DELETE /api/v1/auth/me` and
-`PATCH /api/v1/auth/me/password`. Authentik users are provisioned on first valid request using the
+`PATCH /api/v1/auth/me/password`. `PATCH /api/v1/auth/me` also sets `telegram_chat_id` (a string of
+digits, negative for groups, or `null` to unlink Telegram). Authentik users are provisioned on first valid request using the
 token `sub`; their local profile has no password hash. Deleting an Authentik profile disables its
 access to this API but does not delete the upstream Authentik identity.
 
@@ -53,18 +54,25 @@ Responses use a JSON `data` field. Creates return `201` and a `Location` header;
 `204`. Invalid input and database constraints return `400`, missing or non-owned records return
 `404`, and unique-key conflicts return `409`. Local passwords are hashed with Argon2id and are never
 returned. Authentik profiles have no local password hash.
-When an item is added to a list, the API creates or reuses its product and upserts a history row for
+Adding an item whose name (ignoring case) is already in the list creates no new row: the quantity
+is added to the existing item. When an item is added to a list, the API creates or reuses its product and upserts a history row for
 the authenticated user in the same database transaction. Suggestions are only returned to that
 user. Updating an item's name or category also records the changed product for suggestions.
 
 ## Database migration
 
-The backend applies pending SQL files from `../database/migrations/` at startup. Set
-`DATABASE_MIGRATIONS_DIR` to override this path when the repositories are not checked out side by
-side. Migration `001_attach_items_to_lists.sql` links list items to their lists, enforces matching
-list ownership, allows Authentik profiles to have no local password, and records deleted Authentik
-subjects. Existing items are assigned to the user's first list; a `Default` list is created if the
-user has items but no lists.
+At startup the backend applies the SQL files it has not applied yet, in name order, and records
+each one in `backend_schema_migrations`. It reads them from the first directory that exists among
+`DATABASE_MIGRATIONS_DIR`, `database/migrations` of the `database` repository (checked out inside
+or beside this one) and its own [`migrations/`](migrations/), so it can upgrade the schema of
+`database/init` by itself.
+
+- `001_attach_items_to_lists.sql` links list items to their lists, enforces matching list
+  ownership, allows Authentik profiles to have no local password, and records deleted Authentik
+  subjects. Existing items are assigned to the user's first list; a `Default` list is created if
+  the user has items but no lists.
+- `002_seed_departments.sql` inserts the 8 departments of `grocery-categorizer` into
+  `categories`, so the categories it returns can be saved on items.
 
 ## Tests
 
