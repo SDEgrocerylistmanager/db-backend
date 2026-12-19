@@ -27,6 +27,13 @@ Authentik RS256 JWTs are also accepted. The defaults for Authentik match the pro
 deployment; inside Docker, use `authentik-server` for the issuer and JWKS host. Local JWTs require
 `LOCAL_JWT_SECRET`. All `/api/v1` routes except registration and login require a bearer token.
 
+Requests are rate limited per client address: 120 per 30 seconds overall, and 10 per 15 minutes for
+registration and login. Behind a reverse proxy, set `TRUST_PROXY` so the client address is read from
+`X-Forwarded-For`: a number of proxy hops (`1` for the Docker deployment's nginx) or a
+comma-separated list of proxy addresses, subnets, `loopback`, `linklocal` or `uniquelocal`. Leave it
+unset when clients connect directly. `TRUST_PROXY=true` is refused at startup, because it would let
+any client spoof its address and bypass the limits.
+
 ## API
 
 - Swagger UI: `http://localhost:8080/api/docs`
