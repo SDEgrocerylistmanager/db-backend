@@ -4,8 +4,6 @@ const { pool } = require('./database');
 
 const migrationsDirectoryCandidates = [
     process.env.DATABASE_MIGRATIONS_DIR,
-    path.resolve(__dirname, '../../database/migrations'),
-    path.resolve(__dirname, '../../../database/migrations'),
     path.resolve(__dirname, '../../migrations'),
 ].filter(Boolean);
 
@@ -15,12 +13,12 @@ async function getMigrationsDirectory() {
             await fs.access(directory);
             return directory;
         } catch {
-            // Try the next supported checkout layout.
+            // Try the next candidate.
         }
     }
 
     throw new Error(
-        'Database migrations were not found. Set DATABASE_MIGRATIONS_DIR or check out the database repository in the workspace.',
+        'Database migrations were not found. Set DATABASE_MIGRATIONS_DIR.',
     );
 }
 

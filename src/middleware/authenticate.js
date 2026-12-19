@@ -9,13 +9,10 @@ async function authenticate(req, res, next) {
     }
 
     try {
-        const identity = await verifyToken(match[1]);
-        req.auth = identity.payload;
-        req.authProvider = identity.provider;
+        req.auth = await verifyToken(match[1]);
         return next();
     } catch (error) {
-        if (error.code === 'ERR_AUTH_CONFIGURATION'
-            || error.code === 'ERR_JWKS_TIMEOUT'
+        if (error.code === 'ERR_JWKS_TIMEOUT'
             || error.code === 'ERR_JOSE_GENERIC'
             || error instanceof TypeError) {
             return res.status(503).json({ error: 'Token verification is temporarily unavailable.' });

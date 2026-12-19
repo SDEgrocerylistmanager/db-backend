@@ -19,8 +19,6 @@ services:
             - .env
         ports:
         - "8080:8080"
-        volumes:
-        - ../database/migrations:/app/database/migrations:ro
         depends_on:
         - postgres
 

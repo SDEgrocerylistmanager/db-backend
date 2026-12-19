@@ -94,4 +94,4 @@ function createListItemController() {
     };
 }
 
-module.exports = { createListItemController, validateItem };
+module.exports = { createListItemController };

@@ -63,26 +63,9 @@ function createOpenApiSpec({ serverUrl }) {
             telegram_chat_id: { type: ['string', 'null'] },
         },
     };
-    schemas.RegisterRequest = {
-        type: 'object', additionalProperties: false, required: ['username', 'password'],
-        properties: {
-            username: { type: 'string', minLength: 3, maxLength: 64 },
-            email: { type: ['string', 'null'], format: 'email' },
-            password: { type: 'string', format: 'password', minLength: 8, maxLength: 1024 },
-        },
-    };
-    schemas.LoginRequest = {
-        type: 'object', additionalProperties: false, required: ['identifier', 'password'],
-        properties: {
-            identifier: { type: 'string', description: 'Username or email address.' },
-            password: { type: 'string', format: 'password' },
-        },
-    };
     schemas.ProfileUpdate = {
-        type: 'object', additionalProperties: false, minProperties: 1,
+        type: 'object', additionalProperties: false, required: ['telegram_chat_id'],
         properties: {
-            username: { type: 'string', minLength: 3, maxLength: 64 },
-            email: { type: ['string', 'null'], format: 'email' },
             telegram_chat_id: {
                 type: ['string', 'null'],
                 pattern: '^-?\\d{1,20}$',
@@ -90,17 +73,6 @@ function createOpenApiSpec({ serverUrl }) {
                 example: '123456789',
             },
         },
-    };
-    schemas.PasswordUpdate = {
-        type: 'object', additionalProperties: false, required: ['current_password', 'new_password'],
-        properties: {
-            current_password: { type: 'string', format: 'password' },
-            new_password: { type: 'string', format: 'password', minLength: 8, maxLength: 1024 },
-        },
-    };
-    schemas.AuthToken = {
-        type: 'object', required: ['data', 'token'],
-        properties: { data: ref('UserProfile'), token: { type: 'string', description: 'One-hour bearer token.' } },
     };
     schemas.List = {
         type: 'object', required: ['id', 'owner_id', 'list_name'],
@@ -160,10 +132,6 @@ function createOpenApiSpec({ serverUrl }) {
         },
     };
 
-    const authSuccess = {
-        description: 'User profile and local bearer token.',
-        content: { 'application/json': { schema: ref('AuthToken') } },
-    };
     const idParameter = (name) => ({
         name, in: 'path', required: true,
         schema: { type: 'integer', format: 'int64' },
@@ -173,55 +141,28 @@ function createOpenApiSpec({ serverUrl }) {
         401: { $ref: '#/components/responses/Unauthorized' },
     };
 
-    paths['/api/v1/auth/register'] = {
-        post: {
-            tags: ['Authentication'], summary: 'Register a local account', operationId: 'register', security: [],
-            requestBody: requestBody('RegisterRequest'),
-            responses: {
-                201: authSuccess, ...errorResponses,
-                409: { $ref: '#/components/responses/Conflict' },
-                429: { $ref: '#/components/responses/TooManyRequests' },
-                503: { $ref: '#/components/responses/VerificationUnavailable' },
-            },
-        },
-    };
-    paths['/api/v1/auth/login'] = {
-        post: {
-            tags: ['Authentication'], summary: 'Log in with username or email', operationId: 'login', security: [],
-            requestBody: requestBody('LoginRequest'),
-            responses: {
-                200: authSuccess, ...errorResponses,
-                429: { $ref: '#/components/responses/TooManyRequests' },
-                503: { $ref: '#/components/responses/VerificationUnavailable' },
-            },
-        },
+    // Every authenticated route can also answer these two
+    const authResponses = {
+        429: { $ref: '#/components/responses/TooManyRequests' },
+        503: { $ref: '#/components/responses/VerificationUnavailable' },
     };
     paths['/api/v1/auth/me'] = {
         get: {
-            tags: ['Authentication'], summary: 'Get the current user', operationId: 'getCurrentUser',
-            responses: { 200: jsonResponse(ref('UserProfile')), 401: errorResponses[401] },
+            tags: ['Profile'], summary: 'Get the current user', operationId: 'getCurrentUser',
+            description: 'The first request of a new Authentik user creates their account.',
+            responses: { 200: jsonResponse(ref('UserProfile')), 401: errorResponses[401], ...authResponses },
         },
         patch: {
-            tags: ['Authentication'], summary: 'Update the current user profile', operationId: 'updateCurrentUser',
+            tags: ['Profile'], summary: 'Link or unlink Telegram', operationId: 'updateCurrentUser',
+            description: 'Only `telegram_chat_id` is writable: username and email belong to Authentik.',
             requestBody: requestBody('ProfileUpdate'),
-            responses: {
-                200: jsonResponse(ref('UserProfile')), ...errorResponses,
-                409: { $ref: '#/components/responses/Conflict' },
-            },
+            responses: { 200: jsonResponse(ref('UserProfile')), ...errorResponses, ...authResponses },
         },
         delete: {
-            tags: ['Authentication'], summary: 'Delete the current user account', operationId: 'deleteCurrentUser',
-            responses: { 204: { description: 'Account deleted and associated lists and history removed.' }, 401: errorResponses[401] },
-        },
-    };
-    paths['/api/v1/auth/me/password'] = {
-        patch: {
-            tags: ['Authentication'], summary: 'Change the current local password', operationId: 'changePassword',
-            requestBody: requestBody('PasswordUpdate'),
-            responses: {
-                204: { description: 'Password changed.' }, ...errorResponses,
-                409: { $ref: '#/components/responses/Conflict' },
-            },
+            tags: ['Profile'], summary: 'Delete the current user account', operationId: 'deleteCurrentUser',
+            description: 'Deletes the account with its lists, items and product history. The Authentik login is '
+                + 'not touched: if the same user logs in again, a new empty account is created.',
+            responses: { 204: { description: 'Account, lists, items and history deleted.' }, 401: errorResponses[401], ...authResponses },
         },
     };
 
@@ -314,13 +255,13 @@ function createOpenApiSpec({ serverUrl }) {
         info: {
             title: 'Grocery List Manager Database API',
             version: '1.0.0',
-            description: 'REST CRUD API accepting local HS256 JWTs and Authentik RS256 JWTs. Lists, list items, and product history are scoped to the authenticated user.',
+            description: 'REST CRUD API accepting Authentik RS256 JWTs. Lists, list items, and product history are scoped to the authenticated user.',
             license: { name: 'GNU General Public License v3.0', url: 'https://www.gnu.org/licenses/gpl-3.0.en.html' },
         },
         servers: [{ url: serverUrl }],
         security: [{ bearerAuth: [] }],
         tags: [
-            { name: 'Authentication' },
+            { name: 'Profile' },
             { name: 'Lists' },
             { name: 'List items' },
             { name: 'Product history' },
@@ -332,7 +273,7 @@ function createOpenApiSpec({ serverUrl }) {
                     type: 'http',
                     scheme: 'bearer',
                     bearerFormat: 'JWT',
-                    description: 'Use a local token returned by /auth/login or an accepted Authentik RS256 access token.',
+                    description: 'An Authentik RS256 access token.',
                 },
             },
             schemas,
@@ -351,10 +292,6 @@ function createOpenApiSpec({ serverUrl }) {
                 },
                 NotFound: {
                     description: 'No record matches the supplied key.',
-                    content: { 'application/json': { schema: ref('Error') } },
-                },
-                Conflict: {
-                    description: 'A unique constraint was violated.',
                     content: { 'application/json': { schema: ref('Error') } },
                 },
                 TooManyRequests: {

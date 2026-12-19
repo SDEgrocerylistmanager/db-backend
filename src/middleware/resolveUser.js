@@ -2,9 +2,8 @@ const userRepository = require('../repositories/userRepository');
 
 async function resolveUser(req, res, next) {
     try {
-        const user = req.authProvider === 'authentik'
-            ? await userRepository.ensureAuthentikUser(req.auth.sub)
-            : await userRepository.findById(req.auth.sub);
+        // The first request of a new Authentik user creates their account
+        const user = await userRepository.ensureAuthentikUser(req.auth.sub);
 
         if (!user) {
             return res.status(401).json({ error: 'The account associated with this token no longer exists.' });

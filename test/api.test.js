@@ -3,7 +3,6 @@ const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { after, before, test } = require('node:test');
-const argon2 = require('argon2');
 const request = require('supertest');
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -16,9 +15,6 @@ if (!databaseName.endsWith('_test')) {
 }
 
 process.env.DATABASE_URL = testDatabaseUrl;
-process.env.LOCAL_JWT_SECRET ||= 'test-only-local-jwt-secret-with-at-least-32-bytes';
-process.env.LOCAL_JWT_ISSUER = 'grocery-api-tests';
-process.env.LOCAL_JWT_AUDIENCE = 'grocery-api-tests';
 process.env.AUTHENTIK_ISSUER = 'https://authentik.test/application/o/grocery/';
 process.env.AUTHENTIK_AUDIENCE = 'grocery-sso-tests';
 
@@ -31,6 +27,19 @@ let authentikPrivateKey;
 let authentikPublicJwk;
 let baseUrl;
 let firstLegacyListId;
+
+// An access token as Authentik would issue it, signed with the key served by the fake JWKS.
+async function authentikToken(subject, { audience = process.env.AUTHENTIK_AUDIENCE, ...claims } = {}) {
+    const jose = await import('jose');
+    return new jose.SignJWT(claims)
+        .setProtectedHeader({ alg: 'RS256', kid: 'integration-test-key' })
+        .setIssuer(process.env.AUTHENTIK_ISSUER)
+        .setAudience(audience)
+        .setSubject(subject)
+        .setIssuedAt()
+        .setExpirationTime('5m')
+        .sign(authentikPrivateKey);
+}
 
 before(async () => {
     const jose = await import('jose');
@@ -84,9 +93,12 @@ after(async () => {
     await pool.end();
 });
 
-test('registration, authentication providers, ownership, item history, and account lifecycle', async () => {
+test('authentication, ownership, item history, and account lifecycle', async () => {
     const openApi = await baseUrl.get('/api/openapi.json').expect(200);
-    assert.ok(openApi.body.paths['/api/v1/auth/register']);
+    assert.ok(openApi.body.paths['/api/v1/auth/me']);
+    assert.equal(openApi.body.paths['/api/v1/auth/register'], undefined);
+    assert.equal(openApi.body.paths['/api/v1/auth/login'], undefined);
+    assert.equal(openApi.body.paths['/api/v1/auth/me/password'], undefined);
     assert.ok(openApi.body.paths['/api/v1/lists/{listId}/items/{itemId}']);
     assert.equal(openApi.body.paths['/api/v1/users'], undefined);
     assert.equal(openApi.body.paths['/api/v1/categories'], undefined);
@@ -101,33 +113,35 @@ test('registration, authentication providers, ownership, item history, and accou
         `SELECT l.list_name FROM list_items AS i JOIN lists AS l ON l.id = i.list_id WHERE i.user_id = 'legacy-b'`,
     );
     assert.equal(legacyDefault.rows[0].list_name, 'Default');
-    assert.equal(await pool.query('SELECT count(*)::int AS count FROM disabled_authentik_subjects').then((result) => result.rows[0].count), 0);
 
-    const aliceResponse = await baseUrl.post('/api/v1/auth/register').send({
-        username: 'Alice',
-        email: 'alice@example.com',
-        password: 'alice-password-123',
-    }).expect(201);
-    const alice = aliceResponse.body.data;
-    const aliceToken = aliceResponse.body.token;
-    assert.equal(alice.username, 'alice');
-    assert.equal(Object.hasOwn(alice, 'password_hash'), false);
-    const aliceRow = await pool.query('SELECT password_hash FROM users WHERE id = $1', [alice.id]);
-    assert.match(aliceRow.rows[0].password_hash, /^\$argon2id\$/);
-    assert.equal(await argon2.verify(aliceRow.rows[0].password_hash, 'alice-password-123'), true);
+    // Migration 003: no local passwords and no blocked subjects any more
+    const leftovers = await pool.query(
+        `SELECT
+             (SELECT count(*)::int FROM information_schema.columns
+              WHERE table_name = 'users' AND column_name = 'password_hash') AS password_column,
+             to_regclass('disabled_authentik_subjects') IS NULL AS no_blocked_table`,
+    );
+    assert.equal(leftovers.rows[0].password_column, 0);
+    assert.equal(leftovers.rows[0].no_blocked_table, true);
 
-    await baseUrl.post('/api/v1/auth/register').send({
-        username: 'bob',
-        email: 'bob@example.com',
-        password: 'bob-password-123',
-    }).expect(201);
-    const bobLogin = await baseUrl.post('/api/v1/auth/login').send({
-        identifier: 'BOB@example.com',
-        password: 'bob-password-123',
-    }).expect(200);
-    const bobToken = bobLogin.body.token;
-    await baseUrl.post('/api/v1/auth/login').send({ identifier: 'bob', password: 'wrong-password' }).expect(401);
-    await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${aliceToken}`).expect(200);
+    const wrongAudience = await authentikToken('alice-subject', { audience: 'someone-else' });
+    await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${wrongAudience}`).expect(401);
+
+    // The first request of an Authentik user creates their account
+    const aliceToken = await authentikToken('alice-subject', { preferred_username: 'alice' });
+    const aliceProfile = await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${aliceToken}`).expect(200);
+    const alice = aliceProfile.body.data;
+    assert.deepEqual(alice, {
+        id: 'alice-subject', username: 'authentik:alice-subject', email: null, telegram_chat_id: null,
+    });
+    const bobToken = await authentikToken('bob-subject', { preferred_username: 'bob' });
+    await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${bobToken}`).expect(200);
+
+    // There is no local login: Authentik is the only identity provider
+    await baseUrl.post('/api/v1/auth/register').set('Authorization', `Bearer ${bobToken}`)
+        .send({ username: 'mallory', password: 'password-123' }).expect(404);
+    await baseUrl.post('/api/v1/auth/login').set('Authorization', `Bearer ${bobToken}`)
+        .send({ identifier: 'mallory', password: 'password-123' }).expect(404);
 
     // Shared category/product tables remain available to item/history internals,
     // but no authenticated user may access them through the public API.
@@ -213,73 +227,34 @@ test('registration, authentication providers, ownership, item history, and accou
         .expect(200);
     assert.deepEqual(new Set(updatedHistory.body.data.map((row) => row.name)), new Set(['Milk', 'Oat milk']));
 
-    await baseUrl.patch('/api/v1/auth/me/password')
-        .set('Authorization', `Bearer ${aliceToken}`)
-        .send({ current_password: 'alice-password-123', new_password: 'alice-password-456' })
-        .expect(204);
-    await baseUrl.post('/api/v1/auth/login').send({ identifier: 'alice', password: 'alice-password-123' }).expect(401);
-    const aliceRelogin = await baseUrl.post('/api/v1/auth/login')
-        .send({ identifier: 'alice', password: 'alice-password-456' })
-        .expect(200);
-
-    const jose = await import('jose');
-    const authentikToken = await new jose.SignJWT({ preferred_username: 'external-user' })
-        .setProtectedHeader({ alg: 'RS256', kid: 'integration-test-key' })
-        .setIssuer(process.env.AUTHENTIK_ISSUER)
-        .setAudience(process.env.AUTHENTIK_AUDIENCE)
-        .setSubject('authentik-subject-123')
-        .setIssuedAt()
-        .setExpirationTime('5m')
-        .sign(authentikPrivateKey);
-    const externalProfile = await baseUrl.get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .expect(200);
-    assert.equal(externalProfile.body.data.id, 'authentik-subject-123');
-    assert.equal(externalProfile.body.data.username, 'authentik:authentik-subject-123');
-    const externalStored = await pool.query('SELECT password_hash FROM users WHERE id = $1', ['authentik-subject-123']);
-    assert.equal(externalStored.rows[0].password_hash, null);
-
-    await baseUrl.post(`/api/v1/lists/${bobListId}/items`)
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .send({ item_name: 'External item' })
-        .expect(404);
-    await baseUrl.post('/api/v1/lists')
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .send({ list_name: 'External list' })
-        .expect(201);
-
-    await baseUrl.delete('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .expect(204);
-    await baseUrl.get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .expect(401);
-
+    // Deleting the account takes its lists, items and history with it (ON DELETE CASCADE)
     await baseUrl.delete(`/api/v1/lists/${aliceListId}/items/${milkId}`)
-        .set('Authorization', `Bearer ${aliceRelogin.body.token}`)
+        .set('Authorization', `Bearer ${aliceToken}`)
         .expect(204);
-    await baseUrl.delete(`/api/v1/lists/${aliceListId}`)
-        .set('Authorization', `Bearer ${aliceRelogin.body.token}`)
-        .expect(204);
+    await baseUrl.post(`/api/v1/lists/${aliceListId}/items`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .send({ item_name: 'Bread' })
+        .expect(201);
     await baseUrl.delete('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${aliceRelogin.body.token}`)
+        .set('Authorization', `Bearer ${aliceToken}`)
         .expect(204);
-    await baseUrl.get('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${aliceRelogin.body.token}`)
-        .expect(401);
 
     const deletionState = await pool.query(
         `SELECT
              (SELECT count(*)::int FROM users WHERE id IN ($1, $2)) AS users,
              (SELECT count(*)::int FROM lists WHERE owner_id = $1) AS alice_lists,
-             (SELECT count(*)::int FROM product_history WHERE user_id = $1) AS alice_history,
-             (SELECT count(*)::int FROM disabled_authentik_subjects WHERE subject = $3) AS blocked_external`,
-        [alice.id, bobLogin.body.data.id, 'authentik-subject-123'],
+             (SELECT count(*)::int FROM list_items WHERE user_id = $1) AS alice_items,
+             (SELECT count(*)::int FROM product_history WHERE user_id = $1) AS alice_history`,
+        [alice.id, 'bob-subject'],
     );
-    assert.equal(deletionState.rows[0].users, 1);
-    assert.equal(deletionState.rows[0].alice_lists, 0);
-    assert.equal(deletionState.rows[0].alice_history, 0);
-    assert.equal(deletionState.rows[0].blocked_external, 1);
+    assert.deepEqual(deletionState.rows[0], { users: 1, alice_lists: 0, alice_items: 0, alice_history: 0 });
+    await baseUrl.get(`/api/v1/lists/${bobListId}`).set('Authorization', `Bearer ${bobToken}`).expect(200);
+
+    // The Authentik login is not deleted here: logging in again starts a new, empty account
+    const again = await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${aliceToken}`).expect(200);
+    assert.equal(again.body.data.id, alice.id);
+    const emptyLists = await baseUrl.get('/api/v1/lists').set('Authorization', `Bearer ${aliceToken}`).expect(200);
+    assert.deepEqual(emptyLists.body.data, []);
 });
 
 test('telegram chat id in the profile and department categories', async () => {
@@ -287,11 +262,8 @@ test('telegram chat id in the profile and department categories', async () => {
     const seeded = await pool.query('SELECT name FROM categories WHERE name = ANY($1)', [departments]);
     assert.equal(seeded.rowCount, departments.length);
 
-    const carol = await baseUrl.post('/api/v1/auth/register').send({
-        username: 'carol',
-        password: 'carol-password-123',
-    }).expect(201);
-    const carolToken = carol.body.token;
+    const carolToken = await authentikToken('carol-subject', { preferred_username: 'carol' });
+    const carol = await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${carolToken}`).expect(200);
     assert.equal(carol.body.data.telegram_chat_id, null);
 
     const linked = await baseUrl.patch('/api/v1/auth/me')
@@ -302,6 +274,14 @@ test('telegram chat id in the profile and department categories', async () => {
     const profile = await baseUrl.get('/api/v1/auth/me').set('Authorization', `Bearer ${carolToken}`).expect(200);
     assert.equal(profile.body.data.telegram_chat_id, '123456789');
 
+    // Username and email belong to Authentik: only the Telegram link is writable
+    for (const body of [{ username: 'carol2' }, { email: 'carol@example.com' }, {}, [], null]) {
+        await baseUrl.patch('/api/v1/auth/me')
+            .set('Authorization', `Bearer ${carolToken}`)
+            .set('Content-Type', 'application/json')
+            .send(JSON.stringify(body))
+            .expect(400);
+    }
     for (const invalid of ['abc', '12a', '', 1.5, true, '1'.repeat(21)]) {
         await baseUrl.patch('/api/v1/auth/me')
             .set('Authorization', `Bearer ${carolToken}`)
@@ -319,22 +299,6 @@ test('telegram chat id in the profile and department categories', async () => {
         .send({ telegram_chat_id: null })
         .expect(200);
     assert.equal(unlinked.body.data.telegram_chat_id, null);
-
-    // Authentik users have no local password: linking Telegram must work for them too
-    const jose = await import('jose');
-    const authentikToken = await new jose.SignJWT({ preferred_username: 'telegram-user' })
-        .setProtectedHeader({ alg: 'RS256', kid: 'integration-test-key' })
-        .setIssuer(process.env.AUTHENTIK_ISSUER)
-        .setAudience(process.env.AUTHENTIK_AUDIENCE)
-        .setSubject('authentik-telegram-subject')
-        .setIssuedAt()
-        .setExpirationTime('5m')
-        .sign(authentikPrivateKey);
-    const external = await baseUrl.patch('/api/v1/auth/me')
-        .set('Authorization', `Bearer ${authentikToken}`)
-        .send({ telegram_chat_id: '987654321' })
-        .expect(200);
-    assert.equal(external.body.data.telegram_chat_id, '987654321');
 
     // A department returned by the categorizer can be saved on an item
     const list = await baseUrl.post('/api/v1/lists')

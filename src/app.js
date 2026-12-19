@@ -1,4 +1,3 @@
-const cors = require('cors');
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
@@ -22,12 +21,6 @@ app.use(rateLimit({
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: (req, res) => res.status(429).json({ error: 'Too many requests.' }),
-}));
-app.use(cors({
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-    credentials: true,
-    optionsSuccessStatus: 200,
 }));
 app.use(express.json());
 

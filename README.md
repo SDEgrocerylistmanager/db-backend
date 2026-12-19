@@ -3,14 +3,13 @@
 
 # Grocery List Manager Database Backend
 
-Express REST API for the PostgreSQL grocery list database. It manages local and Authentik
-authentication, per-user lists and items, and private product suggestions backed by shared category and
+Express REST API for the PostgreSQL grocery list database. It accepts Authentik access tokens and
+manages per-user lists and items, and private product suggestions backed by shared category and
 product tables.
 
 ## Run
 
-Copy `.env.example` to `.env`, set the PostgreSQL connection, replace `LOCAL_JWT_SECRET` with a
-random value of at least 32 bytes, and configure the Authentik issuer/JWKS URL if SSO is enabled.
+Copy `.env.example` to `.env`, set the PostgreSQL connection and the Authentik issuer/JWKS URL.
 Install dependencies and start the server:
 
 ```sh
@@ -22,10 +21,9 @@ The backend uses `DATABASE_URL`, or `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, 
 (the equivalent `POSTGRES_*` variables are also supported). `PGSSL=true` enables TLS for PostgreSQL
 connections. The default database name and user are `grocery`.
 
-Local registration and login use Argon2id password hashes and API-issued HS256 JWTs. Existing
-Authentik RS256 JWTs are also accepted. The defaults for Authentik match the project's Docker
-deployment; inside Docker, use `authentik-server` for the issuer and JWKS host. Local JWTs require
-`LOCAL_JWT_SECRET`. All `/api/v1` routes except registration and login require a bearer token.
+Every `/api/v1` route requires an Authentik RS256 access token (there is no local login). The
+defaults for Authentik match the project's Docker deployment; inside Docker, use `authentik-server`
+for the issuer and JWKS host.
 
 ## API
 
@@ -34,11 +32,10 @@ deployment; inside Docker, use `authentik-server` for the issuer and JWKS host. 
 - Health check: `http://localhost:8080/health`
 - API prefix: `/api/v1`
 
-Registration and login are available at `POST /api/v1/auth/register` and `POST /api/v1/auth/login`.
-The authenticated account routes are `GET/PATCH/DELETE /api/v1/auth/me` and
-`PATCH /api/v1/auth/me/password`. Authentik users are provisioned on first valid request using the
-token `sub`; their local profile has no password hash. Deleting an Authentik profile disables its
-access to this API but does not delete the upstream Authentik identity.
+The account routes are `GET/PATCH/DELETE /api/v1/auth/me`. Authentik users are provisioned on
+their first valid request using the token `sub`. `PATCH` only sets `telegram_chat_id` (username and
+email belong to Authentik). `DELETE` removes the account with its lists, items and history; it does
+not delete the Authentik identity, so a later login starts a new empty account.
 
 Categories and products are internal database tables; they have no public API endpoints. Items and
 product history use these tables internally.
@@ -51,27 +48,25 @@ product history use these tables internally.
 
 Responses use a JSON `data` field. Creates return `201` and a `Location` header; deletes return
 `204`. Invalid input and database constraints return `400`, missing or non-owned records return
-`404`, and unique-key conflicts return `409`. Local passwords are hashed with Argon2id and are never
-returned. Authentik profiles have no local password hash.
+`404`, and unique-key conflicts return `409`.
 When an item is added to a list, the API creates or reuses its product and upserts a history row for
 the authenticated user in the same database transaction. Suggestions are only returned to that
 user. Updating an item's name or category also records the changed product for suggestions.
 
 ## Database migration
 
-The backend applies pending SQL files from `../database/migrations/` at startup. Set
-`DATABASE_MIGRATIONS_DIR` to override this path when the repositories are not checked out side by
-side. Migration `001_attach_items_to_lists.sql` links list items to their lists, enforces matching
-list ownership, allows Authentik profiles to have no local password, and records deleted Authentik
-subjects. Existing items are assigned to the user's first list; a `Default` list is created if the
-user has items but no lists.
+The backend applies pending SQL files from `migrations/` at startup (`DATABASE_MIGRATIONS_DIR`
+overrides the path). Migration `001_attach_items_to_lists.sql` links list items to their lists and
+enforces matching list ownership: existing items are assigned to the user's first list, and a
+`Default` list is created if the user has items but no lists. `002_seed_departments.sql` adds the
+categorizer departments. `003_simplify_users.sql` drops the local password column and the table of
+blocked Authentik subjects.
 
 ## Tests
 
 The integration suite uses a disposable PostgreSQL database. Set `TEST_DATABASE_URL` to a database
 whose name ends in `_test`, then run `npm test`. The suite drops and recreates that database's `public`
-schema before applying the initial schema and database migrations. GitHub Actions checks out the
-database repository into the backend workspace so CI and the container image use the same migrations.
+schema before applying the initial schema (`test/fixtures`) and the migrations.
 
 ## Structure
 
