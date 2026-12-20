@@ -5,7 +5,6 @@ const { parseTrustProxy } = require('../src/config/trustProxy');
 
 // src/app.js reads TRUST_PROXY when it loads; node --test runs each file in its own process.
 process.env.TRUST_PROXY = '1';
-process.env.LOCAL_JWT_SECRET ||= 'test-only-local-jwt-secret-with-at-least-32-bytes';
 
 // express-rate-limit reports misconfiguration (e.g. ERR_ERL_UNEXPECTED_X_FORWARDED_FOR) via console.error.
 const loggedErrors = [];
@@ -60,18 +59,17 @@ test('global limiter counts each X-Forwarded-For client separately', async () =>
     assert.equal(remaining(other), remaining(first));
 });
 
-test('exhausting the auth limiter from one client does not block another', async () => {
-    // An empty body fails validation (400) after the limiter and before any database access.
-    const login = (address) => request(app)
-        .post('/api/v1/auth/login')
-        .set('X-Forwarded-For', address)
-        .send({});
+test('exhausting the global limiter from one client does not block another', async () => {
+    const health = (address) => request(app).get('/health').set('X-Forwarded-For', address);
 
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-        assert.equal((await login('198.51.100.10')).status, 400);
+    // The first request uses one unit of the quota: the rest is what the header reports.
+    const first = await health('198.51.100.10');
+    assert.equal(first.status, 200);
+    for (let left = remaining(first); left > 0; left -= 1) {
+        assert.equal((await health('198.51.100.10')).status, 200);
     }
-    assert.equal((await login('198.51.100.10')).status, 429);
-    assert.equal((await login('198.51.100.20')).status, 400);
+    assert.equal((await health('198.51.100.10')).status, 429);
+    assert.equal((await health('198.51.100.20')).status, 200);
 });
 
 test('express-rate-limit reports no validation errors', () => {
