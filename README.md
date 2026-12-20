@@ -56,8 +56,7 @@ product history use these tables internally.
 
 Responses use a JSON `data` field. Creates return `201` and a `Location` header; deletes return
 `204`. Invalid input and database constraints return `400`, missing or non-owned records return
-`404`, and unique-key conflicts return `409`. Local passwords are hashed with Argon2id and are never
-returned. Authentik profiles have no local password hash.
+`404`, and unique-key conflicts return `409`.
 When an item is added to a list, the API creates or reuses its product and upserts a history row for
 the authenticated user in the same database transaction. Suggestions are only returned to that
 user. Updating an item's name or category also records the changed product for suggestions.
