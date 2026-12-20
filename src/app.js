@@ -2,6 +2,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
 const { createOpenApiSpec } = require('./docs/openapi');
+const { parseTrustProxy } = require('./config/trustProxy');
 const { errorHandler } = require('./middleware/errorHandler');
 const { authenticate } = require('./middleware/authenticate');
 const { resolveUser } = require('./middleware/resolveUser');
@@ -14,6 +15,12 @@ const ip = process.env.IP_ADDRESS || 'localhost';
 const port = Number(process.env.PORT || 8080);
 const serverUrl = process.env.PUBLIC_API_URL || `${protocol}://${ip}:${port}`;
 const openApiSpec = createOpenApiSpec({ serverUrl });
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
+
+// Must be set before the rate limiters: they key clients by req.ip.
+if (trustProxy !== undefined) {
+    app.set('trust proxy', trustProxy);
+}
 
 app.use(rateLimit({
     windowMs: 30 * 1000,
