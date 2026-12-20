@@ -53,6 +53,11 @@ When an item is added to a list, the API creates or reuses its product and upser
 the authenticated user in the same database transaction. Suggestions are only returned to that
 user. Updating an item's name or category also records the changed product for suggestions.
 
+Suggestions are ranked by frecency (`score`): every add counts 1, also adding an item already in the
+list, and the weight of past adds halves every 30 days. Renames and department changes record the
+product with nothing added to its score, so sorting a list into departments does not change the ranking.
+`GET /product-history` returns the highest score first (migration `004_product_history_frecency.sql`).
+
 ## Database migration
 
 The backend applies pending SQL files from `migrations/` at startup (`DATABASE_MIGRATIONS_DIR`

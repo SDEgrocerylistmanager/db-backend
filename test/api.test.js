@@ -315,3 +315,57 @@ test('telegram chat id in the profile and department categories', async () => {
         .expect(200);
     assert.equal(categorized.body.data.category, 'Meat & Fish');
 });
+
+test('suggestions rank by frecency: often added first, edits do not count', async () => {
+    const token = await authentikToken('dave-subject', { preferred_username: 'dave' });
+    const auth = ['Authorization', `Bearer ${token}`];
+    const newList = async (name) => (await baseUrl.post('/api/v1/lists').set(...auth)
+        .send({ list_name: name }).expect(201)).body.data.id;
+    const add = async (listId, body) => (await baseUrl.post(`/api/v1/lists/${listId}/items`).set(...auth)
+        .send(body).expect(201)).body.data;
+    const history = async () => (await baseUrl.get('/api/v1/product-history').set(...auth).expect(200)).body.data;
+    const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.01, `${actual} is not about ${expected}`);
+
+    const weekly = await newList('Weekly');
+    const party = await newList('Party');
+    await add(weekly, { item_name: 'Bread' });
+    const milk = await add(weekly, { item_name: 'Milk' });
+    await add(weekly, { item_name: 'Milk' }); // already in the list: merged, still a use
+    await add(party, { item_name: 'Milk' });
+    await add(party, { item_name: 'Eggs' }); // the newest, but added once
+
+    let rows = await history();
+    assert.deepEqual(rows.map((row) => row.name), ['Milk', 'Eggs', 'Bread']);
+    close(rows[0].score, 3);
+    close(rows[1].score, 1);
+    close(rows[2].score, 1);
+
+    // Sorting into a department records (Milk, Dairy) with nothing added
+    await baseUrl.patch(`/api/v1/lists/${weekly}/items/${milk.id}`).set(...auth)
+        .send({ category: 'Dairy' }).expect(200);
+    rows = await history();
+    const milkRows = rows.filter((row) => row.name === 'Milk');
+    assert.deepEqual(milkRows.map((row) => row.category).sort(), ['Dairy', null].sort());
+    close(milkRows.find((row) => row.category === 'Dairy').score, 0);
+    close(milkRows.reduce((total, row) => total + row.score, 0), 3);
+    assert.equal(rows.at(-1).name, 'Milk'); // score 0: last
+    assert.equal(rows.at(-1).category, 'Dairy');
+
+    // Past adds weigh half after 30 days...
+    await pool.query(
+        `UPDATE product_history SET action_ts = action_ts - interval '30 days'
+         WHERE user_id = $1 AND product_id = (SELECT id FROM products WHERE name = 'Eggs' AND category IS NULL)`,
+        ['dave-subject'],
+    );
+    rows = await history();
+    close(rows.find((row) => row.name === 'Eggs').score, 0.5);
+    assert.deepEqual(rows.slice(0, 3).map((row) => row.name), ['Milk', 'Bread', 'Eggs']);
+
+    // ...and a new add counts 1 on top of the decayed score
+    await add(party, { item_name: 'Eggs' }); // merged into the Party list's Eggs
+    rows = await history();
+    close(rows.find((row) => row.name === 'Eggs').score, 1.5);
+
+    const one = await baseUrl.get(`/api/v1/product-history/${rows[0].product_id}`).set(...auth).expect(200);
+    close(one.body.data.score, rows[0].score);
+});

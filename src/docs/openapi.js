@@ -123,12 +123,16 @@ function createOpenApiSpec({ serverUrl }) {
         },
     };
     schemas.ProductSuggestion = {
-        type: 'object', required: ['product_id', 'name', 'category', 'action_ts'],
+        type: 'object', required: ['product_id', 'name', 'category', 'action_ts', 'score'],
         properties: {
             product_id: { type: 'integer', format: 'int64' },
             name: { type: 'string' },
             category: { type: ['string', 'null'] },
             action_ts: { type: 'string', format: 'date-time' },
+            score: {
+                type: 'number', minimum: 0,
+                description: 'Frecency: each add counts 1, and its weight halves every 30 days. Renames and department changes add 0.',
+            },
         },
     };
 
@@ -239,7 +243,7 @@ function createOpenApiSpec({ serverUrl }) {
         get: {
             tags: ['Product history'], summary: 'Get the current user’s product suggestions', operationId: 'listOwnProductHistory',
             parameters: pageParameters(),
-            responses: { 200: { description: 'Recent products added by the current user.', content: { 'application/json': { schema: dataListSchema('ProductSuggestion') } } }, ...errorResponses },
+            responses: { 200: { description: 'Products added by the current user, highest score first (most recent first on equal scores).', content: { 'application/json': { schema: dataListSchema('ProductSuggestion') } } }, ...errorResponses },
         },
     };
     paths['/api/v1/product-history/{productId}'] = {
