@@ -1,7 +1,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md)
 [![Tests](https://github.com/SDEgrocerylistmanager/db-backend/actions/workflows/test.yml/badge.svg)](https://github.com/SDEgrocerylistmanager/db-backend/actions/workflows/test.yml)
 
-# Grocery List Manager Database Backend
+# GroLiM Database Backend
 
 Express REST API for the PostgreSQL grocery list database. It accepts Authentik access tokens and
 manages per-user lists and items, and private product suggestions backed by shared category and
