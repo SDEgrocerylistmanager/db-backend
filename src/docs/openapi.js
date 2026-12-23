@@ -253,7 +253,7 @@ function createOpenApiSpec({ serverUrl }) {
     return {
         openapi: '3.1.0',
         info: {
-            title: 'Grocery List Manager Database API',
+            title: 'GroLiM Database API',
             version: '1.0.0',
             description: 'REST CRUD API accepting Authentik RS256 JWTs. Lists, list items, and product history are scoped to the authenticated user.',
             license: { name: 'GNU General Public License v3.0', url: 'https://www.gnu.org/licenses/gpl-3.0.en.html' },
